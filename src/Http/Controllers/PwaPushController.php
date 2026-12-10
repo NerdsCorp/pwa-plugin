@@ -10,6 +10,7 @@ use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Storage;
+use PwaPlugin\Jobs\SendPwaPush;
 use PwaPlugin\Models\PwaPushSubscription;
 use PwaPlugin\Services\PwaPushService;
 use PwaPlugin\Services\PwaSettingsRepository;
@@ -38,6 +39,7 @@ class PwaPushController extends Controller
             'keys.p256dh' => ['required', 'string', 'max:255'],
             'keys.auth' => ['required', 'string', 'max:255'],
             'contentEncoding' => ['nullable', 'string', 'in:aesgcm,aes128gcm'],
+            'client_type' => ['nullable', 'string', 'in:browser,installed_pwa'],
         ]);
 
         $user = $this->resolveUser($request);
@@ -62,6 +64,7 @@ class PwaPushController extends Controller
                 'auth_token' => $request->input('keys.auth'),
                 'content_encoding' => $request->input('contentEncoding') ?? 'aesgcm',
                 'user_agent' => $request->userAgent(),
+                'client_type' => $request->input('client_type'),
                 'last_synced_at' => now(),
             ],
         );
@@ -133,6 +136,7 @@ class PwaPushController extends Controller
                 return [
                     'id' => $subscription->getKey(),
                     'name' => $subscription->device_name ?: $this->deviceNameFromUserAgent((string) $subscription->user_agent),
+                    'client_type' => $subscription->client_type,
                     'last_activity' => $activity?->toIso8601String(),
                     'current' => hash_equals((string) $subscription->endpoint_hash, (string) $request->query('endpoint_hash', '')),
                 ];
@@ -213,12 +217,6 @@ class PwaPushController extends Controller
             ], 401);
         }
 
-        $vapid = [
-            'subject' => $settings->get('vapid_subject', config('pwa-plugin.vapid_subject', '')),
-            'publicKey' => $settings->get('vapid_public_key', config('pwa-plugin.vapid_public_key', '')),
-            'privateKey' => $settings->get('vapid_private_key', config('pwa-plugin.vapid_private_key', '')),
-        ];
-
         if (!$push->canSend()) {
             Log::error('PWA test push could not run because the Web Push library is unavailable.', [
                 'user_id' => $user->getKey(),
@@ -228,6 +226,12 @@ class PwaPushController extends Controller
                 'message' => trans('pwa-plugin::pwa-plugin.errors.library_missing'),
             ], 400);
         }
+
+        $vapid = [
+            'subject' => $settings->get('vapid_subject', config('pwa-plugin.vapid_subject', '')),
+            'publicKey' => $settings->get('vapid_public_key', config('pwa-plugin.vapid_public_key', '')),
+            'privateKey' => $settings->get('vapid_private_key', config('pwa-plugin.vapid_private_key', '')),
+        ];
 
         if (!$vapid['publicKey'] || !$vapid['privateKey'] || !$vapid['subject']) {
             Log::error('PWA test push could not run because VAPID settings are incomplete.', [
@@ -267,42 +271,17 @@ class PwaPushController extends Controller
             'tag' => 'pwa-test',
         ];
 
-        $sent = 0;
-        $unsupported = 0;
+        $queued = 0;
         foreach ($subscriptions as $subscription) {
-            if (!PwaPushService::isAllowedEndpoint((string) $subscription->endpoint)) {
-                $unsupported++;
-                Log::warning('PWA test push skipped a subscription with an unsupported endpoint.', [
-                    'subscription_id' => $subscription->getKey(),
-                    'user_id' => $user->getKey(),
-                ]);
-
-                continue;
-            }
-
-            if ($push->sendToSubscription($subscription, $payload, $vapid)) {
-                $sent++;
-            }
-        }
-
-        if ($sent === 0) {
-            Log::warning('PWA test push did not reach any push service.', [
-                'user_id' => $user->getKey(),
-                'subscriptions' => $subscriptions->count(),
-                'unsupported' => $unsupported,
-            ]);
+            SendPwaPush::dispatch((int) $subscription->getKey(), $payload)->afterCommit();
+            $queued++;
         }
 
         return response()->json([
-            'message' => $sent > 0
-                ? trans('pwa-plugin::pwa-plugin.notifications.test_sent')
-                : ($unsupported === $subscriptions->count()
-                    ? trans('pwa-plugin::pwa-plugin.errors.invalid_push_endpoint')
-                    : trans('pwa-plugin::pwa-plugin.errors.send_failed')),
-            'sent' => $sent,
+            'message' => trans('pwa-plugin::pwa-plugin.notifications.test_queued'),
+            'queued' => $queued,
             'total' => $subscriptions->count(),
-            'unsupported' => $unsupported,
-        ], $sent > 0 ? 200 : 500);
+        ], 202);
     }
 
     public function sync(Request $request, PwaSettingsRepository $settings): JsonResponse

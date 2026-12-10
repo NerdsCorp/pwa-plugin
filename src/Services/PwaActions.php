@@ -79,7 +79,6 @@ class PwaActions
                             ->icon('heroicon-o-paper-airplane')
                             ->color('warning')
                             ->visible(fn () => app(PwaSettingsRepository::class)->get('push_enabled', config('pwa-plugin.push_enabled', false)) ?? false)
-                            ->action(fn () => Notification::make()->title(trans('pwa-plugin::pwa-plugin.notifications.test_sent'))->success()->send())
                             ->extraAttributes(['onclick' => <<<'JS'
                                 const btn = event.currentTarget;
                                 btn.disabled = true;
@@ -92,8 +91,8 @@ class PwaActions
                                 }).then(async res => {
                                     btn.disabled = false;
                                     const result = await res.json().catch(() => ({}));
-                                    if (!res.ok || Number(result.sent || 0) < 1) {
-                                        window.alert(result.message || 'Failed to send notification.');
+                                    if (!res.ok || Number(result.queued || 0) < 1) {
+                                        window.alert(result.message || 'Failed to queue notification.');
                                         return;
                                     }
 

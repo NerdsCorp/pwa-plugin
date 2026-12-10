@@ -15,6 +15,7 @@ use Filament\Schemas\Components\Section;
 use Filament\Schemas\Contracts\HasSchemas;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Schema;
+use PwaPlugin\Jobs\SendPwaPush;
 use PwaPlugin\Models\PwaPushSubscription;
 use PwaPlugin\Services\PwaPushService;
 use PwaPlugin\Services\PwaSettingsRepository;
@@ -173,20 +174,17 @@ class PwaBroadcast extends Page implements HasSchemas
             'tag' => 'admin-broadcast',
         ];
 
-        $total = 0;
-        $sent = 0;
+        $queued = 0;
         PwaPushSubscription::query()
             ->orderBy('id')
-            ->chunkById(200, function ($rows) use (&$total, &$sent, $payload, $push, $vapid): void {
+            ->chunkById(200, function ($rows) use (&$queued, $payload): void {
                 foreach ($rows as $row) {
-                    $total++;
-                    if ($push->sendToSubscription($row, $payload, $vapid)) {
-                        $sent++;
-                    }
+                    SendPwaPush::dispatch((int) $row->getKey(), $payload)->afterCommit();
+                    $queued++;
                 }
             });
 
-        if ($total === 0) {
+        if ($queued === 0) {
             Log::notice('PWA broadcast was requested, but no push subscriptions are registered.');
             Notification::make()
                 ->title(trans('pwa-plugin::pwa-plugin.errors.no_subscription'))
@@ -196,20 +194,10 @@ class PwaBroadcast extends Page implements HasSchemas
             return;
         }
 
-        if ($sent < $total) {
-            Log::warning('PWA broadcast completed with failed deliveries.', [
-                'sent' => $sent,
-                'failed' => $total - $sent,
-                'total' => $total,
-            ]);
-        }
-
+        Log::info('PWA broadcast jobs queued.', ['queued' => $queued]);
         Notification::make()
-            ->title(trans('pwa-plugin::pwa-plugin.notifications.broadcast_sent', [
-                'sent' => $sent,
-                'total' => $total,
-            ]))
-            ->status($sent > 0 ? 'success' : 'danger')
+            ->title(trans('pwa-plugin::pwa-plugin.notifications.broadcast_queued', ['count' => $queued]))
+            ->success()
             ->send();
     }
 }

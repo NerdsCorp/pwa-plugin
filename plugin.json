@@ -6,6 +6,7 @@
   "description": "Adds Progressive Web App (PWA) functionality with push notification support, allowing users to install the panel as a native app and receive near real-time browser notifications.",
   "category": "plugin",
   "api_version": 1,
+  "panel_version": "^1.0.0",
   "namespace": "PwaPlugin",
   "class": "PwaPlugin",
   "panels": [

@@ -6,6 +6,7 @@ use Illuminate\Notifications\Events\NotificationSent;
 use Illuminate\Notifications\Messages\MailMessage;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Storage;
+use PwaPlugin\Jobs\SendPwaPush;
 use PwaPlugin\Models\PwaPushSubscription;
 use PwaPlugin\Services\PwaNotificationPreferences;
 use PwaPlugin\Services\PwaPushService;
@@ -81,14 +82,14 @@ class SendPwaPushOnDatabaseNotification
             ->where('notifiable_id', $notifiable->getKey())
             ->get();
 
-        $sent = 0;
+        $queued = 0;
         foreach ($subscriptions as $subscription) {
-            if ($this->push->sendToSubscription($subscription, $payload, $vapid)) {
-                $sent++;
-            }
+            SendPwaPush::dispatch((int) $subscription->getKey(), $payload)
+                ->afterCommit();
+            $queued++;
         }
 
-        if ($sent > 0) {
+        if ($queued > 0) {
             PwaNotificationPreferences::markDelivered($notifiable, $channel);
         }
     }

@@ -10,6 +10,7 @@ use Illuminate\Routing\Controller;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Schema;
 use PwaPlugin\Http\Requests\SendPwaNotificationRequest;
+use PwaPlugin\Jobs\SendPwaPush;
 use PwaPlugin\Models\PwaPushSubscription;
 use PwaPlugin\Services\PwaPushService;
 use PwaPlugin\Services\PwaSettingsRepository;
@@ -40,35 +41,19 @@ class PwaApplicationPushController extends Controller
 
             return response()->json([
                 'message' => 'The user has no push subscriptions.',
-                'sent' => 0,
-                'failed' => 0,
+                'queued' => 0,
                 'total' => 0,
             ], 404);
         }
 
         $payload = $this->payload($request, $settings);
-        $vapid = $this->vapid($settings);
-        $sent = 0;
-        $failed = 0;
-
+        $queued = 0;
         foreach ($subscriptions as $subscription) {
-            try {
-                if ($push->sendToSubscription($subscription, $payload, $vapid)) {
-                    $sent++;
-                } else {
-                    $failed++;
-                }
-            } catch (\Throwable $exception) {
-                Log::error('PWA Application API could not deliver a notification to a subscription.', [
-                    'subscription_id' => $subscription->getKey(),
-                    'user_id' => $user->getKey(),
-                    'exception' => $exception,
-                ]);
-                $failed++;
-            }
+            SendPwaPush::dispatch((int) $subscription->getKey(), $payload)->afterCommit();
+            $queued++;
         }
 
-        return $this->sendResult($sent, $failed);
+        return $this->queuedResult($queued);
     }
 
     public function broadcast(
@@ -82,34 +67,18 @@ class PwaApplicationPushController extends Controller
         }
 
         $payload = $this->payload($request, $settings);
-        $vapid = $this->vapid($settings);
-        $sent = 0;
-        $failed = 0;
-        $total = 0;
+        $queued = 0;
 
         PwaPushSubscription::query()
             ->orderBy('id')
-            ->chunkById(200, function ($subscriptions) use ($push, $payload, $vapid, &$sent, &$failed, &$total): void {
+            ->chunkById(200, function ($subscriptions) use ($payload, &$queued): void {
                 foreach ($subscriptions as $subscription) {
-                    $total++;
-
-                    try {
-                        if ($push->sendToSubscription($subscription, $payload, $vapid)) {
-                            $sent++;
-                        } else {
-                            $failed++;
-                        }
-                    } catch (\Throwable $exception) {
-                        Log::error('PWA Application API could not deliver a broadcast notification to a subscription.', [
-                            'subscription_id' => $subscription->getKey(),
-                            'exception' => $exception,
-                        ]);
-                        $failed++;
-                    }
+                    SendPwaPush::dispatch((int) $subscription->getKey(), $payload)->afterCommit();
+                    $queued++;
                 }
             });
 
-        return $this->sendResult($sent, $failed, $total);
+        return $this->queuedResult($queued);
     }
 
     private function unavailableResponse(PwaSettingsRepository $settings, PwaPushService $push): ?JsonResponse
@@ -166,34 +135,22 @@ class PwaApplicationPushController extends Controller
         ];
     }
 
-    private function sendResult(int $sent, int $failed, ?int $total = null): JsonResponse
+    private function queuedResult(int $queued): JsonResponse
     {
-        $total ??= $sent + $failed;
-
-        if ($total === 0) {
+        if ($queued === 0) {
             Log::notice('PWA Application API broadcast found no registered push subscriptions.');
 
             return response()->json([
                 'message' => 'No push subscriptions were found.',
-                'sent' => 0,
-                'failed' => 0,
+                'queued' => 0,
                 'total' => 0,
             ], 404);
         }
 
-        if ($failed > 0) {
-            Log::warning('PWA Application API push request completed with failed deliveries.', [
-                'sent' => $sent,
-                'failed' => $failed,
-                'total' => $total,
-            ]);
-        }
-
         return response()->json([
-            'message' => $sent > 0 ? 'Push notification sent.' : 'No push notifications were accepted by push services.',
-            'sent' => $sent,
-            'failed' => $failed,
-            'total' => $total,
-        ], $sent > 0 ? 200 : 502);
+            'message' => 'Push notifications queued for delivery.',
+            'queued' => $queued,
+            'total' => $queued,
+        ], 202);
     }
 }

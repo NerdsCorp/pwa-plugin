@@ -19,6 +19,7 @@ class PwaPushSubscription extends Model
         'content_encoding',
         'user_agent',
         'device_name',
+        'client_type',
         'last_synced_at',
         'last_push_sent_at',
     ];

@@ -54,6 +54,7 @@ Transform your Pelican Panel into a full-fledged Progressive Web App. Users can 
 - Generated `manifest.json` and `service-worker.js`
 - Service worker that prompts users when updates are available
 - Push notifications (test push, routed notifications, and admin broadcast to all subscribers)
+- Queued push delivery with automatic retries for failed deliveries
 - Admin Sync Diagnostics block (overall status, usage, activity, queue/push readiness)
 - VAPID key management via settings (with `.env` fallback)
 - Localized UI strings (depends on panel locale)
@@ -149,26 +150,25 @@ curl --request POST 'https://panel.example.com/api/application/pwa/notifications
 
 ### Response and errors
 
-On success, the response reports provider send results:
+On acceptance, the response reports how many delivery jobs were queued:
 
 ```json
 {
-  "message": "Push notification sent.",
-  "sent": 2,
-  "failed": 0,
+  "message": "Push notifications queued for delivery.",
+  "queued": 2,
   "total": 2
 }
 ```
 
-`sent` means the push service accepted the message. Browser and operating-system settings still determine whether it is displayed. The broadcast sends to all registered subscriptions and, like the existing admin broadcast, does not filter by notification preference channels.
+The endpoints return HTTP `202 Accepted`; `queued` is the number of jobs added to the queue, not a delivery confirmation. For non-blocking delivery, configure a background Laravel queue and keep a worker running (`sync` queues still execute inline). Jobs retry failed deliveries up to three times with backoff. Browser and operating-system settings still determine whether an accepted message is displayed. Broadcast sends to all registered subscriptions and does not filter by notification preference channels.
 
 | HTTP status | Meaning |
 | --- | --- |
+| `202` | Delivery jobs were queued. The response includes `queued` and `total`; final delivery results are not returned by this request. |
 | `401` / `403` | Missing or unauthorized Application API key, or insufficient **Users: Write** access. |
 | `404` | The target user or their subscriptions were not found; broadcast has no subscriptions. |
 | `409` | Push notifications are disabled in plugin settings. |
 | `422` | Invalid request fields. |
-| `502` | Subscriptions existed, but no push service accepted the message. Check the `failed` count. |
 | `503` | Plugin subscription migrations, Web Push library, or VAPID configuration are unavailable. |
 
 ## Admin Pages
@@ -198,7 +198,7 @@ Also includes a **Sync Diagnostics** showing:
 
 ### Admin → Broadcast to All PWA Users
 
-Send a manual push to all active subscriptions. Fields include:
+Queue a manual push to all active subscriptions. Delivery runs in the background; the page reports how many jobs were queued. Fields include:
 
 - Title and body
 - Click URL
@@ -247,13 +247,14 @@ convert logo.png -resize 96x96 favicon-96.png
 1. Generate your VAPID keys
 2. Add `vapid_subject`, `vapid_public_key`, and `vapid_private_key` in **Admin → PWA** (or in `.env`)
 3. Enable push notifications in **Admin → PWA**
-4. On a user device, allow notifications and click **Subscribe to Push**
-5. Use **Send Test Push** to verify everything is working
+4. For background delivery, configure Pelican to use a background Laravel queue and keep a worker running. The `sync` queue executes jobs inline.
+5. On a user device, allow notifications and click **Subscribe to Push**
+6. Use **Send Test Push** to queue a test notification. Check the panel logs and queue worker output if it does not arrive.
 
 ### Notes on Delivery
 
-- Test push sends directly to the current user's active subscriptions
-- Broadcast sends directly from the panel to all active subscriptions
+- Test push queues delivery to the current user's active subscriptions
+- Broadcast queues delivery to all active subscriptions
 - If subscriptions are stale, users may need to re-subscribe
 
 ## How Users Install the App

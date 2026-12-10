@@ -12,6 +12,7 @@ use Illuminate\Support\Facades\Schema;
 use PwaPlugin\Models\PwaPushSubscription;
 use PwaPlugin\Services\PwaPushService;
 use PwaPlugin\Services\PwaSettingsRepository;
+use RuntimeException;
 
 class SendPwaPush implements ShouldQueue
 {
@@ -19,6 +20,11 @@ class SendPwaPush implements ShouldQueue
     use InteractsWithQueue;
     use Queueable;
     use SerializesModels;
+
+    public int $tries = 4;
+
+    /** @var array<int, int> */
+    public array $backoff = [10, 60, 180];
 
     /** @param array<string, mixed> $payload */
     public function __construct(
@@ -67,6 +73,9 @@ class SendPwaPush implements ShouldQueue
             return;
         }
 
-        $push->sendToSubscription($subscription, $this->payload, $vapid);
+        if (!$push->sendToSubscription($subscription, $this->payload, $vapid)
+            && PwaPushSubscription::query()->whereKey($this->subscriptionId)->exists()) {
+            throw new RuntimeException('PWA push delivery failed; retrying queued job.');
+        }
     }
 }

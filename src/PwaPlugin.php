@@ -114,6 +114,8 @@ class PwaPlugin implements HasPluginSettings, PluginContract
             'lastActivity' => trans('pwa-plugin::pwa-plugin.devices.last_activity', ['time' => ':time']),
             'neverActive' => trans('pwa-plugin::pwa-plugin.devices.never_active'),
             'current' => trans('pwa-plugin::pwa-plugin.devices.current'),
+            'installedPwa' => trans('pwa-plugin::pwa-plugin.devices.installed_pwa'),
+            'browser' => trans('pwa-plugin::pwa-plugin.devices.browser'),
             'rename' => trans('pwa-plugin::pwa-plugin.devices.rename'),
             'remove' => trans('pwa-plugin::pwa-plugin.devices.remove'),
             'renamePrompt' => trans('pwa-plugin::pwa-plugin.devices.rename_prompt'),
@@ -201,6 +203,7 @@ class PwaPlugin implements HasPluginSettings, PluginContract
                     const card = pwaDeviceElement('div', null, 'flex flex-wrap items-center justify-between gap-3 rounded-lg border border-gray-200 p-3 dark:border-gray-700');
                     const details = pwaDeviceElement('div', null, 'min-w-0');
                     const title = pwaDeviceElement('div', device.name, 'font-medium');
+                    if (device.client_type) title.append(' · ' + (device.client_type === 'installed_pwa' ? strings.installedPwa : strings.browser));
                     if (device.current) title.append(' · ' + strings.current);
                     const activity = device.last_activity
                         ? strings.lastActivity.replace(':time', new Date(device.last_activity).toLocaleString())
@@ -294,7 +297,7 @@ class PwaPlugin implements HasPluginSettings, PluginContract
             const response = await fetch(window.pwaConfig.routes.subscribe, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json', 'X-CSRF-TOKEN': pwaCsrfToken() },
-                body: JSON.stringify(subscription),
+                body: JSON.stringify(pwaSubscriptionPayload(subscription)),
             });
             return response.ok ? subscription : null;
         };
@@ -318,6 +321,14 @@ class PwaPlugin implements HasPluginSettings, PluginContract
                 headers: { 'X-CSRF-TOKEN': pwaCsrfToken() }
             });
         };
+
+        function pwaSubscriptionPayload(subscription) {
+            const standalone = window.matchMedia?.('(display-mode: standalone)').matches || window.navigator.standalone === true;
+            return {
+                ...subscription.toJSON(),
+                client_type: standalone ? 'installed_pwa' : 'browser',
+            };
+        }
 
         function pwaShouldRefreshSubscription() {
             try {
@@ -373,7 +384,7 @@ class PwaPlugin implements HasPluginSettings, PluginContract
                 const response = await fetch(window.pwaConfig.routes.subscribe, {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json', 'X-CSRF-TOKEN': pwaCsrfToken() },
-                    body: JSON.stringify(subscription),
+                    body: JSON.stringify(pwaSubscriptionPayload(subscription)),
                 });
 
                 if (response.ok) {
