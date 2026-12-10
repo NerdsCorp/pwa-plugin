@@ -14,7 +14,7 @@
     "app",
     "server"
   ],
-  "update_url": "https://hub.pelican.dev/plugins/pwa-plugin/update.json",
+  "update_url": "https://pelican.dev/plugins/pwa-plugin/update.json",
   "composer_packages": {
     "minishlink/web-push": "^11.0.0"
   }
