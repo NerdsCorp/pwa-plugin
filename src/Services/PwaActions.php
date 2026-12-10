@@ -114,7 +114,7 @@ class PwaActions
                     Placeholder::make('pwa_device_management')
                         ->hiddenLabel()
                         ->content(fn (): HtmlString => new HtmlString(
-                            '<div id="pwa-device-management" class="space-y-3"><p>' . e(trans('pwa-plugin::pwa-plugin.devices.loading')) . '</p></div>'
+                            '<div id="pwa-device-management" wire:ignore class="space-y-3"><p>' . e(trans('pwa-plugin::pwa-plugin.devices.loading')) . '</p></div>'
                         )),
                 ]);
 
