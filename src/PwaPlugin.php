@@ -169,9 +169,11 @@ class PwaPlugin implements HasPluginSettings, PluginContract
 
         async function pwaCurrentEndpointHash() {
             try {
-                const registration = await navigator.serviceWorker.ready;
+                if (!('serviceWorker' in navigator) || !window.crypto?.subtle) return '';
+                const registration = await navigator.serviceWorker.getRegistration();
+                if (!registration) return '';
                 const subscription = await registration.pushManager.getSubscription();
-                if (!subscription || !window.crypto?.subtle) return '';
+                if (!subscription) return '';
                 const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(subscription.endpoint));
                 return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');
             } catch (_e) {
@@ -179,9 +181,14 @@ class PwaPlugin implements HasPluginSettings, PluginContract
             }
         }
 
+        let pwaDeviceListElement = null;
+        let pwaDeviceLoadSequence = 0;
+
         window.pwaLoadDevices = async function() {
             const list = document.getElementById('pwa-device-management');
+            const sequence = ++pwaDeviceLoadSequence;
             if (!list || !window.pwaConfig?.routes?.devices) return;
+            pwaDeviceListElement = list;
             const strings = window.pwaConfig.deviceStrings;
             list.replaceChildren(pwaDeviceElement('p', strings.loading));
 
@@ -193,6 +200,7 @@ class PwaPlugin implements HasPluginSettings, PluginContract
                 });
                 if (!response.ok) throw new Error('Request failed');
                 const result = await response.json();
+                if (sequence !== pwaDeviceLoadSequence || !list.isConnected || document.getElementById('pwa-device-management') !== list) return;
                 list.replaceChildren();
                 if (!result.devices?.length) {
                     list.append(pwaDeviceElement('p', strings.empty));
@@ -252,12 +260,27 @@ class PwaPlugin implements HasPluginSettings, PluginContract
                     list.append(card);
                 }
             } catch (_e) {
-                list.replaceChildren(pwaDeviceElement('p', strings.loadFailed));
+                if (sequence === pwaDeviceLoadSequence && list.isConnected && document.getElementById('pwa-device-management') === list) {
+                    list.replaceChildren(pwaDeviceElement('p', strings.loadFailed));
+                }
             }
         };
 
-        document.addEventListener('DOMContentLoaded', window.pwaLoadDevices);
-        document.addEventListener('livewire:navigated', window.pwaLoadDevices);
+        function pwaRefreshDeviceList(force = false) {
+            const list = document.getElementById('pwa-device-management');
+            if (list !== pwaDeviceListElement) {
+                pwaDeviceListElement = list;
+                if (list) window.pwaLoadDevices();
+                return;
+            }
+
+            if (force && list) window.pwaLoadDevices();
+        }
+
+        const pwaDeviceListObserver = new MutationObserver(() => pwaRefreshDeviceList());
+        pwaDeviceListObserver.observe(document.documentElement, { childList: true, subtree: true });
+        pwaRefreshDeviceList();
+        document.addEventListener('livewire:navigated', () => pwaRefreshDeviceList(true));
 
         window.pwaRequestNotifications = function() {
             if (!('Notification' in window)) return Promise.resolve('unsupported');
